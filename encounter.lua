@@ -1,5 +1,6 @@
 -- Loomian Legacy Remote Observer UI (Observation Only)
 -- Pure inspection tool. Does not modify game state.
+-- Updated: Added Minimize
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,8 +12,8 @@ local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- ====================== CONFIG ======================
-local MAX_LOGS = 400          -- keep last N entries
-local DEFAULT_FILTER = ""     -- e.g. "Encounter" or "Battle"
+local MAX_LOGS = 400
+local DEFAULT_FILTER = ""
 -- ====================================================
 
 -- State
@@ -20,6 +21,8 @@ local logs = {}
 local isPaused = false
 local autoScroll = true
 local currentFilter = DEFAULT_FILTER:lower()
+local isMinimized = false
+local originalSize = UDim2.new(0, 520, 0, 380)
 
 -- ====================== UI ======================
 local ScreenGui = Instance.new("ScreenGui")
@@ -30,12 +33,13 @@ ScreenGui.Parent = PlayerGui
 
 local Main = Instance.new("Frame")
 Main.Name = "Main"
-Main.Size = UDim2.new(0, 520, 0, 380)
+Main.Size = originalSize
 Main.Position = UDim2.new(0.5, -260, 0.2, 0)
 Main.BackgroundColor3 = Color3.fromRGB(22, 24, 28)
 Main.BorderSizePixel = 0
 Main.Active = true
 Main.Draggable = true
+Main.ClipsDescendants = true
 Main.Parent = ScreenGui
 
 local Corner = Instance.new("UICorner")
@@ -58,7 +62,7 @@ local TitleCorner = Instance.new("UICorner")
 TitleCorner.CornerRadius = UDim.new(0, 8)
 TitleCorner.Parent = TitleBar
 
-local TitleFix = Instance.new("Frame") -- covers bottom corners of title
+local TitleFix = Instance.new("Frame")
 TitleFix.Size = UDim2.new(1, 0, 0, 10)
 TitleFix.Position = UDim2.new(0, 0, 1, -10)
 TitleFix.BackgroundColor3 = Color3.fromRGB(30, 33, 38)
@@ -66,7 +70,7 @@ TitleFix.BorderSizePixel = 0
 TitleFix.Parent = TitleBar
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -100, 1, 0)
+Title.Size = UDim2.new(1, -90, 1, 0)
 Title.Position = UDim2.new(0, 12, 0, 0)
 Title.BackgroundTransparency = 1
 Title.Text = "Remote Observer  •  Observation Only"
@@ -76,6 +80,22 @@ Title.TextSize = 14
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TitleBar
 
+-- Minimize Button
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 28, 0, 28)
+MinBtn.Position = UDim2.new(1, -62, 0, 2)
+MinBtn.BackgroundColor3 = Color3.fromRGB(40, 45, 55)
+MinBtn.Text = "–"
+MinBtn.TextColor3 = Color3.fromRGB(200, 210, 220)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 18
+MinBtn.Parent = TitleBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 6)
+MinCorner.Parent = MinBtn
+
+-- Close Button
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.new(0, 28, 0, 28)
 CloseBtn.Position = UDim2.new(1, -30, 0, 2)
@@ -90,12 +110,20 @@ local CloseCorner = Instance.new("UICorner")
 CloseCorner.CornerRadius = UDim.new(0, 6)
 CloseCorner.Parent = CloseBtn
 
+-- Content Container (everything that hides when minimized)
+local Content = Instance.new("Frame")
+Content.Name = "Content"
+Content.Size = UDim2.new(1, 0, 1, -32)
+Content.Position = UDim2.new(0, 0, 0, 32)
+Content.BackgroundTransparency = 1
+Content.Parent = Main
+
 -- Control Bar
 local ControlBar = Instance.new("Frame")
 ControlBar.Size = UDim2.new(1, -16, 0, 34)
-ControlBar.Position = UDim2.new(0, 8, 0, 40)
+ControlBar.Position = UDim2.new(0, 8, 0, 8)
 ControlBar.BackgroundTransparency = 1
-ControlBar.Parent = Main
+ControlBar.Parent = Content
 
 local FilterBox = Instance.new("TextBox")
 FilterBox.Size = UDim2.new(0.48, 0, 1, 0)
@@ -142,15 +170,15 @@ AutoScrollBtn.Parent = ControlBar
 
 -- Log Area
 local LogFrame = Instance.new("ScrollingFrame")
-LogFrame.Size = UDim2.new(1, -16, 1, -88)
-LogFrame.Position = UDim2.new(0, 8, 0, 80)
+LogFrame.Size = UDim2.new(1, -16, 1, -70)
+LogFrame.Position = UDim2.new(0, 8, 0, 50)
 LogFrame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
 LogFrame.BorderSizePixel = 0
 LogFrame.ScrollBarThickness = 6
 LogFrame.ScrollBarImageColor3 = Color3.fromRGB(80, 85, 95)
 LogFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 LogFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
-LogFrame.Parent = Main
+LogFrame.Parent = Content
 
 local LogCorner = Instance.new("UICorner")
 LogCorner.CornerRadius = UDim.new(0, 6)
@@ -178,7 +206,7 @@ Status.TextColor3 = Color3.fromRGB(140, 150, 165)
 Status.Font = Enum.Font.Gotham
 Status.TextSize = 11
 Status.TextXAlignment = Enum.TextXAlignment.Left
-Status.Parent = Main
+Status.Parent = Content
 
 -- ====================== LOGIC ======================
 
@@ -222,7 +250,6 @@ local function createLogEntry(direction, remoteName, argsText)
 end
 
 local function refreshVisible()
-	-- simple approach: destroy and rebuild visible ones (fine for this use case)
 	for _, child in ipairs(LogFrame:GetChildren()) do
 		if child:IsA("TextLabel") then
 			child:Destroy()
@@ -266,14 +293,12 @@ local function addLog(direction, remoteName, ...)
 
 	table.insert(logs, entry)
 
-	-- trim
 	if #logs > MAX_LOGS + 50 then
 		for _ = 1, 50 do
 			table.remove(logs, 1)
 		end
 	end
 
-	-- only rebuild if it would be visible under current filter
 	if currentFilter == "" or entry.search:find(currentFilter, 1, true) then
 		refreshVisible()
 	else
@@ -289,7 +314,6 @@ local function hookRemote(remote)
 			addLog("S→C", remote:GetFullName(), ...)
 		end)
 	elseif remote:IsA("RemoteFunction") then
-		-- note: OnClientInvoke is rarer
 		local old = remote.OnClientInvoke
 		remote.OnClientInvoke = function(...)
 			addLog("S→C", remote:GetFullName() .. " (RF)", ...)
@@ -315,10 +339,33 @@ local function scan(container)
 end
 
 scan(ReplicatedStorage)
--- Uncomment if you discover remotes elsewhere
--- scan(game:GetService("Workspace"))
 
--- ====================== BUTTONS ======================
+-- ====================== BUTTONS + MINIMIZE ======================
+
+local function toggleMinimize()
+	isMinimized = not isMinimized
+
+	if isMinimized then
+		Content.Visible = false
+		Main.Size = UDim2.new(0, 520, 0, 32)
+		MinBtn.Text = "□"          -- restore icon
+		Title.Text = "Remote Observer (Minimized)"
+	else
+		Content.Visible = true
+		Main.Size = originalSize
+		MinBtn.Text = "–"
+		Title.Text = "Remote Observer  •  Observation Only"
+	end
+end
+
+MinBtn.MouseButton1Click:Connect(toggleMinimize)
+
+-- Also allow clicking the title bar to restore when minimized
+TitleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 and isMinimized then
+		toggleMinimize()
+	end
+end)
 
 CloseBtn.MouseButton1Click:Connect(function()
 	ScreenGui:Destroy()
@@ -349,4 +396,4 @@ end)
 
 -- Initial
 refreshVisible()
-print("[RemoteObserver] UI loaded. Hooks active.")
+print("[RemoteObserver] UI loaded with Minimize support.")
