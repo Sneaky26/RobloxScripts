@@ -1,78 +1,63 @@
-
--- CLIENT-SIDE ENCOUNTER LOGGER
--- Logs information received by your client.
-
-local Players = game:GetService("Players")
+-- Remote traffic observer (observation only)
+local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
 
-local player = Players.LocalPlayer
-
-local history = {}
-local connections = {}
-
-local function inspect(value, depth)
-    depth = depth or 0
-
-    local indent = string.rep("  ", depth)
-
-    if typeof(value) == "table" then
-        for key, child in pairs(value) do
-            print(indent .. tostring(key) .. ":")
-            inspect(child, depth + 1)
-        end
-    elseif typeof(value) == "Instance" then
-        print(indent .. value:GetFullName())
-    else
-        print(indent .. tostring(value))
+local function safeString(v)
+    local t = typeof(v)
+    if t == "string" or t == "number" or t == "boolean" then
+        return tostring(v)
+    elseif t == "Instance" then
+        return v:GetFullName()
+    elseif t == "table" then
+        local ok, encoded = pcall(HttpService.JSONEncode, HttpService, v)
+        return ok and encoded or "[table]"
     end
+    return "[" .. t .. "]"
 end
 
-local function logEvent(remote, ...)
+local function log(remoteName, direction, ...)
     local args = {...}
-
-    local entry = {
-        time = os.date("%H:%M:%S"),
-        remote = remote:GetFullName(),
-        arguments = args
-    }
-
-    table.insert(history, entry)
-
-    print("\n========== SERVER EVENT ==========")
-    print("Time:", entry.time)
-    print("Remote:", entry.remote)
-
-    for index, value in ipairs(args) do
-        print("Argument:", index)
-        inspect(value)
+    local parts = {}
+    for i, v in ipairs(args) do
+        table.insert(parts, string.format("[%d]=%s", i, safeString(v)))
     end
-
-    print("==================================")
+    print(string.format("[%s] %s → %s", direction, remoteName, table.concat(parts, " | ")))
 end
 
-local function monitor(object)
-    if not object:IsA("RemoteEvent") then
-        return
+-- Hook existing remotes
+local function hookRemote(remote)
+    if remote:IsA("RemoteEvent") then
+        remote.OnClientEvent:Connect(function(...)
+            log(remote:GetFullName(), "SERVER→CLIENT", ...)
+        end)
+    elseif remote:IsA("RemoteFunction") then
+        -- OnClientInvoke is less common but still worth watching
+        local old = remote.OnClientInvoke
+        remote.OnClientInvoke = function(...)
+            log(remote:GetFullName(), "SERVER→CLIENT (RF)", ...)
+            if old then return old(...) end
+        end
     end
+end
 
-    if connections[object] then
-        return
+local function scan(container)
+    for _, obj in ipairs(container:GetDescendants()) do
+        if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+            hookRemote(obj)
+        end
     end
-
-    connections[object] = object.OnClientEvent:Connect(function(...)
-        logEvent(object, ...)
+    container.DescendantAdded:Connect(function(obj)
+        if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+            task.wait() -- let it fully replicate
+            hookRemote(obj)
+        end
     end)
-
-    print("[MONITOR] Listening:", object:GetFullName())
 end
 
--- Monitor currently accessible RemoteEvents
-for _, object in ipairs(ReplicatedStorage:GetDescendants()) do
-    monitor(object)
-end
+scan(ReplicatedStorage)
+scan(game:GetService("Workspace")) -- some games put remotes elsewhere
+-- Add other common locations if needed (e.g. PlayerGui, etc.)
 
--- Monitor newly added RemoteEvents
-ReplicatedStorage.DescendantAdded:Connect(monitor)
-
-print("Encounter logger initialized for:", player.Name)
-print("History is stored locally in the history table.")
+print("[Observer] Remote hooks installed. Trigger encounters and watch output.")
