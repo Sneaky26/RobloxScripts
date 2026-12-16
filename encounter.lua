@@ -1,74 +1,78 @@
+
+-- CLIENT-SIDE ENCOUNTER LOGGER
+-- Logs information received by your client.
+
 local Players = game:GetService("Players")
-local RS = game:GetService("ReplicatedStorage")
-local UIS = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
-local scanRemote = RS:FindFirstChild("ScanNext")
 
-local COOLDOWN = 2
-local TEST_MODE = true -- set false once the server script is ready
-local busy = false
+local history = {}
+local connections = {}
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "ScannerGui"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
+local function inspect(value, depth)
+    depth = depth or 0
 
-local button = Instance.new("TextButton")
-button.Size = UDim2.new(0, 140, 0, 44)
-button.Position = UDim2.new(1, -160, 1, -120)
-button.BackgroundColor3 = Color3.fromRGB(40, 120, 220)
-button.TextColor3 = Color3.new(1, 1, 1)
-button.Font = Enum.Font.GothamBold
-button.TextSize = 18
-button.Text = "Scan (E)"
-button.Parent = gui
-Instance.new("UICorner", button)
+    local indent = string.rep("  ", depth)
 
-local label = Instance.new("TextLabel")
-label.Size = UDim2.new(0, 260, 0, 40)
-label.Position = UDim2.new(0.5, -130, 0, 20)
-label.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-label.BackgroundTransparency = 0.3
-label.TextColor3 = Color3.new(1, 1, 1)
-label.Font = Enum.Font.Gotham
-label.TextSize = 18
-label.Text = ""
-label.Visible = false
-label.Parent = gui
-Instance.new("UICorner", label)
-
-local function getResult()
-	if TEST_MODE or not scanRemote then
-		local fake = {"Dripple", "Embit", "Rare Thing"}
-		return fake[math.random(#fake)]
-	end
-	return scanRemote:InvokeServer()
+    if typeof(value) == "table" then
+        for key, child in pairs(value) do
+            print(indent .. tostring(key) .. ":")
+            inspect(child, depth + 1)
+        end
+    elseif typeof(value) == "Instance" then
+        print(indent .. value:GetFullName())
+    else
+        print(indent .. tostring(value))
+    end
 end
 
-local function scan()
-	if busy then return end
-	busy = true
+local function logEvent(remote, ...)
+    local args = {...}
 
-	local result = getResult()
-	label.Text = result and ("Next encounter: " .. result) or "Nothing detected"
-	label.Visible = true
+    local entry = {
+        time = os.date("%H:%M:%S"),
+        remote = remote:GetFullName(),
+        arguments = args
+    }
 
-	for i = COOLDOWN, 1, -1 do
-		button.Text = "Wait " .. i
-		task.wait(1)
-	end
-	button.Text = "Scan (E)"
-	busy = false
+    table.insert(history, entry)
 
-	task.delay(4, function()
-		if not busy then label.Visible = false end
-	end)
+    print("\n========== SERVER EVENT ==========")
+    print("Time:", entry.time)
+    print("Remote:", entry.remote)
+
+    for index, value in ipairs(args) do
+        print("Argument:", index)
+        inspect(value)
+    end
+
+    print("==================================")
 end
 
-button.Activated:Connect(scan)
+local function monitor(object)
+    if not object:IsA("RemoteEvent") then
+        return
+    end
 
-UIS.InputBegan:Connect(function(input, gpe)
-	if gpe then return end
-	if input.KeyCode == Enum.KeyCode.E then scan() end
-end)
+    if connections[object] then
+        return
+    end
+
+    connections[object] = object.OnClientEvent:Connect(function(...)
+        logEvent(object, ...)
+    end)
+
+    print("[MONITOR] Listening:", object:GetFullName())
+end
+
+-- Monitor currently accessible RemoteEvents
+for _, object in ipairs(ReplicatedStorage:GetDescendants()) do
+    monitor(object)
+end
+
+-- Monitor newly added RemoteEvents
+ReplicatedStorage.DescendantAdded:Connect(monitor)
+
+print("Encounter logger initialized for:", player.Name)
+print("History is stored locally in the history table.")
