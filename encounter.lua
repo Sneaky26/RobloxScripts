@@ -3,9 +3,10 @@ local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
-local scanRemote = RS:WaitForChild("ScanNext")
+local scanRemote = RS:FindFirstChild("ScanNext")
 
 local COOLDOWN = 2
+local TEST_MODE = true -- set false once the server script is ready
 local busy = false
 
 local gui = Instance.new("ScreenGui")
@@ -37,11 +38,19 @@ label.Visible = false
 label.Parent = gui
 Instance.new("UICorner", label)
 
+local function getResult()
+	if TEST_MODE or not scanRemote then
+		local fake = {"Dripple", "Embit", "Rare Thing"}
+		return fake[math.random(#fake)]
+	end
+	return scanRemote:InvokeServer()
+end
+
 local function scan()
 	if busy then return end
 	busy = true
 
-	local result = scanRemote:InvokeServer()
+	local result = getResult()
 	label.Text = result and ("Next encounter: " .. result) or "Nothing detected"
 	label.Visible = true
 
